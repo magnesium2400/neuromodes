@@ -12,7 +12,7 @@ from scipy.interpolate import make_interp_spline
 from scipy.sparse import csc_matrix, csr_matrix, eye
 from scipy.stats import genpareto
 
-from neuromodes.stats import AlternativeLiteral, _ftestw, _ttestw, _ztestw
+from neuromodes.stats._glmw import AlternativeLiteral, _ftestw, _ttestw, _ztestw
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray

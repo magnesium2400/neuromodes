@@ -5,8 +5,6 @@ from scipy import sparse
 from scipy.spatial.distance import cdist, pdist
 
 from neuromodes.stats import (
-    _ftestw,
-    _ttestw,
     cdistw,
     covw,
     demeanw,
@@ -24,6 +22,7 @@ from neuromodes.stats import (
     vecnormw,
     zscorew,
 )
+from neuromodes.stats._glmw import _ftestw, _ttestw
 
 
 @pytest.fixture(scope='module')

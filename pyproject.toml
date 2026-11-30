@@ -31,7 +31,7 @@ requires = ["setuptools>=61.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["neuromodes", "neuromodes.data"]
+packages = ["neuromodes", "neuromodes.data", "neuromodes.stats"]
 
 [tool.setuptools.package-data]
 "neuromodes.data" = ["*"]
