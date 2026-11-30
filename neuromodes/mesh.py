@@ -437,12 +437,13 @@ def _make_voxel_mapper(
         return output
     return vertex_to_voxel
 
+# TODO Consider allowing mask to be a function --> would have to accept a volume input for that
+# function to be applied to
 def _vertex_data_to_voxel_space(
     vertex_data: NDArray[np.floating],
-    mask: NDArray[np.bool_] | _CallableFloatingToBool = _default_volume_mask,
+    mask: NDArray[np.bool_],
     background: float = np.nan
 ) -> NDArray[np.floating]:
-    mask = _generate_mask_for_volume(vertex_data, mask)
     voxel_mapper = _make_voxel_mapper(mask)
     return voxel_mapper(vertex_data, background=background)
 
