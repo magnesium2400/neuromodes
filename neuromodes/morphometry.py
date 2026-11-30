@@ -12,7 +12,7 @@ from scipy.interpolate import make_interp_spline
 from scipy.sparse import csc_matrix, csr_matrix, eye
 from scipy.stats import genpareto
 
-from neuromodes.glmw import AlternativeLiteral, ftestw, ttestw, ztestw
+from neuromodes.stats import AlternativeLiteral, _ftestw, _ttestw, _ztestw
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
@@ -63,11 +63,11 @@ def compute_stat_map(
 
     match statistic:
         case 't':
-            return ttestw(design, response, contrast, ident).statistic
+            return _ttestw(design, response, contrast, ident).statistic
         case 'z':
-            return ztestw(design, response, contrast, ident).statistic
+            return _ztestw(design, response, contrast, ident).statistic
         case 'f':
-            return ftestw(design, response, contrast, ident)[0]
+            return _ftestw(design, response, contrast, ident)[0]
         case _:
             raise ValueError(f"statistic must be 't', 'z', or 'f' (got '{statistic}').")
 
