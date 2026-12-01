@@ -15,13 +15,14 @@ from scipy.stats import special_ortho_group
 from neuromodes.basis import decompose
 from neuromodes.eigen import get_eigengroup_inds
 from neuromodes.stats import meanw, stdw
-from neuromodes.validation import _check_n_modes, _check_n_verts, _process_mass_matrix
+from neuromodes.validation import _check_n_verts, _process_mass_matrix, _check_n_modes
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
     from scipy.sparse import csc_matrix
 
     from neuromodes.basis import _DecompositionKind
+    from neuromodes.eigen import _CheckKind
 
 def eigenstrap(
     data: NDArray[np.floating],
@@ -35,7 +36,8 @@ def eigenstrap(
     rotation_method: str = 'qr',
     decomp_method: _DecompositionKind = 'project',
     mass: csc_matrix | None = None,
-    seed: int | NDArray | None = None
+    seed: int | NDArray | None = None,
+    checks: _CheckKind = True,
 ) -> NDArray[np.floating]:
     """
     Generate spatial null maps via eigenstrapping [1]_.
@@ -92,6 +94,9 @@ def eigenstrap(
         directly as the seed for each null. Otherwise, if a single integer is provided, it is used
         to generate a master seed that is then used to generate a different seed for each null. If
         ``None``, the global state is used. Default is ``None``.
+    checks : bool, optional
+        Whether to verify types, shapes, and orthonormality of ``emodes`` and ``mass`` before
+        decomposition. Default is ``True``.
     
     Returns
     -------
@@ -349,7 +354,7 @@ def eigenstrap(
     sqrt_evals = sqrt_evals[:, np.newaxis, np.newaxis] # turn it into 3D column vector for below broadcasting
 
     # Eigendecompose maps (coeffs is n_modes x n_maps)
-    coeffs = decompose(data, emodes, method=decomp_method, mass=mass)
+    coeffs = decompose(data, emodes, method=decomp_method, mass=mass, checks=False)
     # Turn coeffs into inv_coeffs, a 3D array of shape (n_modes, n_nulls, n_maps)
     # This is the precomputed inverse-transformed coefficients (spheroid -> ellipsoid for each eigengroup)
     if randomize:

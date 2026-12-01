@@ -1,10 +1,9 @@
 import numpy as np
 import pytest
 
+from neuromodes.network import compute_gem
 from neuromodes.eigen import EigenSolver
 from neuromodes.io import fetch_example_surf
-from neuromodes.network import compute_gem
-
 
 @pytest.fixture(scope='module')
 def solver():
@@ -13,13 +12,12 @@ def solver():
     return solver.solve(n_modes=10)
 
 def test_compute_gem_basic(solver):
-    conn = compute_gem(
-        solver.emodes, 
-        solver.evals, 
-        mass=solver.mass,
-        r=1.5, 
-        mode_counts=solver.emodes.shape[1]
-        )
+    # evals = np.linspace(0.0, 10.0, solver.emodes.shape[1])
+    conn = compute_gem(solver.emodes, 
+                       solver.evals, 
+                       mass=solver.mass,
+                       r=1.5, 
+                       mode_counts=solver.emodes.shape[1])
 
     # shape
     assert conn.shape == (solver.n_verts, solver.n_verts)
@@ -60,14 +58,15 @@ def test_r_changes_result(solver):
     # Different r should generally produce different connectomes
     assert not np.allclose(conn_r1, conn_r2)
 
-def test_invalid_r_raises(solver):
+@pytest.mark.parametrize("bad_r", [-0.001, -1.0])
+def test_invalid_r_raises(solver, bad_r):
     with pytest.raises(ValueError):
-        solver.compute_gem(r=-0.001)
+        solver.compute_gem(r=bad_r)
 
 def test_massless_warning(): 
     emodes = np.random.rand(10, 5)
     evals = np.random.rand(5)
-    with pytest.warns(UserWarning, match="Mass matrix not provided"):
+    with pytest.warns(UserWarning, match="Mass matrix not provided; assuming that area at each vertex is 1"):
         compute_gem(emodes, evals, r=1.0, mode_counts=2)
 
 def test_emodes_must_be_2d():
