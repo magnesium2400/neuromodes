@@ -6,23 +6,23 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Callable, TypeAlias, TypeVar
+from typing import Callable, TypeAlias, TypeVar, cast
 from warnings import warn
 
 import numpy as np
 from numpy.typing import NDArray
 from lapy import TetMesh, TriaMesh
+from nibabel import load as nib_load
 from nibabel.affines import apply_affine
 from nibabel.gifti.gifti import GiftiImage
-from nibabel.nifti1 import Nifti1Image
-from nibabel.nifti2 import Nifti2Image
-from scipy.interpolate import LinearNDInterpolator, RBFInterpolator
-from scipy.ndimage import binary_closing
-from scipy.spatial import KDTree, Delaunay
+from nibabel.arrayproxy import ArrayLike as NibArrayLike
+from nibabel.spatialimages import SpatialImage
+from scipy.spatial import Delaunay
 
 from neuromodes.io import fs_extensions
 
 _MeshT = TypeVar("_MeshT", TriaMesh, TetMesh)
+_SpatialImageT = TypeVar("_SpatialImageT", bound=SpatialImage)
 _CallableFloatingToBool: TypeAlias = Callable[[NDArray[np.floating]], NDArray[np.bool_]]
 
 def is_vol(
@@ -336,32 +336,33 @@ def check_surf(
 ##################################################################################
 ##################################################################################
 
-def _load_nifti(nifti: str | Path | Nifti1Image) -> Nifti1Image:
+def _load_nifti(nifti: str | Path | SpatialImage) -> SpatialImage:
     """
-    Load a NIFTI file from a path or return the input if it is already a Nifti1Image.
+    Load a NIFTI file from a path or return the input if it is already a SpatialImage.
 
     Parameters
     ----------
-    nifti : str, Path, or Nifti1Image
-        Input NIFTI file path or loaded ``Nifti1Image`` object.
+    nifti : str, Path, or SpatialImage
+        Input NIFTI file path or loaded ``SpatialImage`` object.
 
     Returns
     -------
-    Nifti1Image
+    SpatialImage
         Loaded NIFTI image.
 
     Raises
     ------
     TypeError
-        If ``nifti`` is not a ``Nifti1Image`` object or a path-like string to a valid ``.nii``
+        If ``nifti`` is not a ``SpatialImage`` object or a path-like string to a valid ``.nii``
         or ``.nii.gz`` file.
     """
-    if isinstance(nifti, (str, Path)):
-        nifti = Nifti1Image.load(nifti)
-    elif not isinstance(nifti, Nifti1Image):
-        raise TypeError("nifti must be a Nifti1Image object or a path-like string to a valid "
-                        "`.nii` or `.nii.gz` file.")
-    return nifti
+    img = nib_load(nifti) if isinstance(nifti, (str, Path)) else nifti
+    if not isinstance(img, SpatialImage):
+        raise TypeError(
+            "nifti must be a SpatialImage object or a path-like string to a valid "
+            "`.nii` or `.nii.gz` file."
+        )
+    return img
 
 def _default_volume_mask(volume: NDArray[np.floating]) -> NDArray[np.bool_]:
     return np.any(volume.astype(bool), axis=tuple(range(3, volume.ndim)))
@@ -370,11 +371,11 @@ def _mask_to_coords(
     mask: NDArray[np.bool_], 
     affine: NDArray[np.floating] | None = None
 ) -> NDArray[np.floating]:
-    voxel_indices = np.column_stack(np.nonzero(mask))
+    voxel_indices = np.column_stack(np.nonzero(mask)).astype(float)
     return voxel_indices if affine is None else apply_affine(affine, voxel_indices)
 
 def _nifti_to_coords(
-    nifti: str | Path | Nifti1Image,
+    nifti: str | Path | SpatialImage,
     mask_or_function: NDArray[np.bool_] | _CallableFloatingToBool = _default_volume_mask,
 ) -> NDArray[np.floating]:
     nifti = _load_nifti(nifti)
@@ -392,7 +393,7 @@ def _generate_mask_for_volume(
     return mask
 
 def _generate_mask_for_nifti(
-    nifti: str | Path | Nifti1Image,
+    nifti: str | Path | SpatialImage,
     mask_or_function: NDArray[np.bool_] | _CallableFloatingToBool = _default_volume_mask,
     # don't use None as it is ambiguous (default mask or no mask?)
 ) -> NDArray[np.bool_]:
@@ -450,13 +451,16 @@ def _vertex_data_to_voxel_space(
 # TODO P1 read docs on how best to do this ?other data to be copied ?inbuilt function
 def _copy_volume_to_nifti(
     volume: NDArray,
-    nifti: Nifti1Image,
-) -> Nifti1Image:
+    nifti: _SpatialImageT,
+) -> _SpatialImageT:
     header = nifti.header.copy()
     header.set_data_dtype(volume.dtype)
-    return Nifti1Image(volume, nifti.affine, header=header)
-
-
+    return nifti.__class__(
+        cast(NibArrayLike, volume),
+        nifti.affine,
+        header=header,
+        extra=nifti.extra.copy(),
+    )
 
 ##################################################################################
 ##################################################################################
@@ -583,7 +587,7 @@ def tetrahedralize_mask(
     return TetMesh(_mask_to_coords(mask, affine), tets_array)
 
 def tetrahedralize_nifti(
-    nifti: str | Path | Nifti1Image,
+    nifti: str | Path | SpatialImage,
     mask_or_function: NDArray[np.bool_] | _CallableFloatingToBool = _default_volume_mask,
 ) -> TetMesh:
     """
@@ -593,328 +597,3 @@ def tetrahedralize_nifti(
     nifti = _load_nifti(nifti)
     mask = _generate_mask_for_nifti(nifti, mask_or_function)
     return tetrahedralize_mask(mask, nifti.affine)
-
-
-
-
-
-
-
-
-
-
-##################################################################################
-##################################################################################
-##################################################################################
-##################################################################################
-##################################################################################
-
-
-
-
-
-def tetmesh_data_to_nifti(
-    data: NDArray,
-    tetmesh: TetMesh,
-    nifti_mask: str | Path | Nifti1Image,
-) -> Nifti1Image:
-    """
-    Place tetrahedral mesh data at corresponding nonzero NIFTI mask voxels. Every nonzero voxel in
-    ``nifti_mask`` must have exactly one corresponding vertex in ``tetmesh``. No interpolation is
-    performed, and extra mesh vertices are allowed. 
-
-    Parameters
-    ----------
-    data : numpy.ndarray
-        Data to be placed at the corresponding NIFTI mask voxels, of shape ``(n_verts,)`` or
-        ``(n_verts, n_maps)``.
-    tetmesh : lapy.TetMesh
-        The tetrahedral mesh containing the vertices corresponding to the NIFTI mask voxels.
-    nifti_mask : str, Path, or Nifti1Image
-        Input NIFTI file path or loaded ``Nifti1Image`` object containing a binary mask of the
-        region of interest (ROI). Every nonzero voxel in this mask must correspond to exactly one
-        vertex in ``tetmesh``.
-
-    Returns
-    -------
-    Nifti1Image
-        A new NIFTI image with the same shape and affine as ``nifti_mask``. For multiple maps,
-        the NIFTI has shape ``nifti_mask.shape + (n_maps,)``.
-
-    Raises
-    ------
-    TypeError
-        If ``tetmesh`` is not an instance of ``lapy.TetMesh``.
-    ValueError
-        If ``data`` does not have shape ``(n_verts,)`` or ``(n_verts, n_maps)``.
-    TypeError
-        If ``nifti_mask`` is not a ``Nifti1Image`` object or a path-like string to a valid ``.nii``
-        or ``.nii.gz`` file.
-    ValueError
-        If any nonzero voxel in ``nifti_mask`` does not correspond to exactly one vertex in
-        ``tetmesh``.
-    """
-    # Format / validate arguments
-    # TODO replace with _check_n_nverts once merged
-    if data.ndim not in (1, 2) or data.shape[0] != tetmesh.v.shape[0]:
-        raise ValueError("data must have shape (n_verts,) or (n_verts, n_maps), where "
-                         f"n_verts is {tetmesh.v.shape[0]}; got {data.shape}.")
-
-    nifti_mask = _load_nifti(nifti_mask)
-
-    # Main
-    # TODO P1 have a better way of getting the mask (rather than just assuming b/g is 0)
-    # What if it should be a given ROI, or a given threshold, or a given set of labels?
-    # A `mask_function` that is a Callable that takes the nifti_fdata and returns a boolean mask?
-    volume = _map_data_to_volume(data, tetmesh.v, nifti_mask.get_fdata().astype(bool), nifti_mask.affine)
-    return _copy_volume_to_nifti(volume, nifti_mask)
-
-def _map_data_to_volume(
-    data: NDArray, # TODO type hint that output is same type as input
-    vertices: NDArray[np.floating],
-    volume: NDArray[np.bool_],
-    affine: NDArray[np.floating] | None,
-) -> NDArray:
-    assert data.shape[0] == vertices.shape[0]
-    voxel_indices = np.column_stack(np.nonzero(volume))
-    voxel_coords = apply_affine(affine, voxel_indices)
-    _, nearest_vertices = KDTree(vertices).query(voxel_coords)
-
-    # Construct NIFTI via direct sampling of mesh data
-    # TODO P2 look for better way of setting background
-    output = np.zeros(volume.shape + data.shape[1:], dtype=data.dtype)
-    output[tuple(voxel_indices.T)] = data[nearest_vertices]
-    return output
-
-
-
-
-# TODO consider if the following three functions are needed/useful and delete/uncomment as desired
-# def _map_vertices_to_volume(
-#     vertices: NDArray[np.floating],
-#     volume: NDArray[np.bool_],
-#     affine: NDArray[np.floating] | None,
-# ) -> NDArray[np.intp]:
-#     return _map_data_to_volume(np.arange(1, vertices.shape[0] + 1, dtype=np.intp), 
-#                                vertices, volume, affine)
-
-# def _map_data_to_nifti(
-#     data: NDArray[np.floating],
-#     vertices: NDArray[np.floating],
-#     nifti_mask: Nifti1Image,
-# ) -> Nifti1Image:
-#     nifti_data = _map_data_to_volume(data, vertices, nifti_mask.get_fdata().astype(bool), nifti_mask.affine)
-#     return _copy_data_to_nifti(nifti_data, nifti_mask)
-
-# def _map_vertices_to_nifti(
-#     vertices: NDArray[np.floating],
-#     nifti_mask: Nifti1Image,
-# ) -> Nifti1Image:
-#     nifti_data = _map_vertices_to_volume(vertices, nifti_mask.get_fdata().astype(bool), nifti_mask.affine)
-#     return _copy_data_to_nifti(nifti_data, nifti_mask)
-
-
-
-# TODO: consider replacing linear interpolation and RBF with biharmonic inpainting
-def nifti_data_to_tetmesh(
-    nifti_data: str | Path | Nifti1Image,
-    tetmesh: TetMesh,
-    nifti_mask: str | Path | Nifti1Image | NDArray[np.bool_] | _CallableFloatingToBool = _default_volume_mask,
-    **rbf_kwargs
-) -> NDArray[np.floating]:
-    """
-    Project one or more maps from volumetric NIFTI space to a tetrahedral mesh using linear
-    interpolation and radial basis functions for extrapolation.
-    
-    Parameters
-    ----------
-    nifti_data : str, Path, or Nifti1Image
-        Input NIFTI file path or loaded ``Nifti1Image`` object.
-    tetmesh : lapy.TetMesh
-        The tetrahedral mesh to which data is projected.
-    nifti_mask : str, Path, or Nifti1Image or NDArray[np.bool_] or _CallableFloatingToBool
-        Optional mask to define the region of interest. If ``None``, nonzero voxels are used.
-        Default is ``None``.
-    **rbf_kwargs
-        Additional keyword arguments to pass to ``scipy.interpolate.RBFInterpolator``, such as 
-        ``function`` and ``smooth``.
-    
-    Returns
-    -------
-    ndarray
-    Data interpolated at mesh vertices, shape ``(n_vertices,)`` for one map or
-    ``(n_vertices, n_maps)`` for a 4D NIFTI.
-
-    Raises
-    ------
-    TypeError
-        If ``nifti_data`` is not a ``Nifti1Image`` object or a path-like string to a valid ``.nii``
-        or ``.nii.gz`` file.
-    TypeError
-        If ``tetmesh`` is not an instance of ``lapy.TetMesh``.
-    TypeError
-        If ``nifti_mask`` is not a ``Nifti1Image`` object or a path-like string to a valid ``.nii``
-        or ``.nii.gz`` file.
-    ValueError
-        If the dimensions of ``nifti_mask`` do not match those of ``nifti_data``.
-    ValueError
-        If ``nifti_data`` does not contain a 3D volume or a 4D series of maps.
-    """
-    if not isinstance(tetmesh, TetMesh):
-        raise TypeError("tetmesh must be an instance of lapy.TetMesh.")
-
-    # Load NIFTI if needed
-    nifti_data = _load_nifti(nifti_data)
-    
-    # Get mask
-    data = nifti_data.get_fdata()
-    if (is_single_map := data.ndim == 3):
-        data = data[:, :, :, None]  # Add a singleton dimension for consistent handling of 4D data
-    elif data.ndim != 4:
-        raise ValueError("nifti_data must contain a 3D volume or a 4D series of maps.")
-
-    if isinstance(nifti_mask, (np.ndarray, Callable)): 
-        mask = _generate_mask_for_volume(data, nifti_mask)
-    else: 
-        mask = _generate_mask_for_volume(data, _generate_mask_for_nifti(nifti_mask))
-    
-    # Get voxel coordinates and values
-    vox_coords = _mask_to_coords(mask, nifti_data.affine)
-    values = data[mask]
-    
-    # Linear interpolation within convex hull of voxel coordinates
-    # TODO P1 the convex hull is too broad. why not the surface of the mesh/mask?
-    # TODO: consider adding a mapping parameter to use direct assignment for voxel-matching vertices
-    
-    # interp_data = griddata(vox_coords, values, tetmesh.v, method='linear')
-    # if interp_data.ndim == 1:
-    #     interp_data = interp_data[:, None]
-
-    lin = LinearNDInterpolator(vox_coords, values)
-    interp_data = lin(tetmesh.v)
-
-    # Use radial basis functions to interpolate where vertices are outside the convex hull
-    nan_rows = np.any(np.isnan(interp_data), axis=1)
-    if np.any(nan_rows):
-        rbf = RBFInterpolator(vox_coords, values, **rbf_kwargs)
-        rbf_data = rbf(tetmesh.v[nan_rows])
-        interp_data[nan_rows] = np.where(
-            np.isnan(interp_data[nan_rows]),
-            rbf_data,
-            interp_data[nan_rows],
-        )
-
-    return interp_data[:, 0] if is_single_map else interp_data
-
-def nifti_mask_to_tetmesh(
-    nifti_mask: str | Path | Nifti1Image,
-    closings: int = 0,
-    discard_components: bool = False,
-    **tetgen_kwargs
-) -> TetMesh:
-    """
-    Tetrahedral meshing from a binary voxel mask NIFTI via marching cubes and Delaunay
-    tetrahedralization. Note that mesh quality may be poor when the NIFTI has nighly anisotropic
-    voxel dimensions. 
-
-    Parameters
-    ----------
-    nifti_mask : str, Path, or Nifti1Image
-        Input NIFTI file path or loaded Nifti1Image object containing a binary mask of the region of
-        interest (ROI).
-    closings : int, optional
-        Number of binary closing operations to perform on the ROI mask before meshing. This can help
-        fill small holes and merge disconnected pieces in the ROI. Default is ``0``.
-    discard_components : bool, optional
-        If True, only the largest connected component of the generated surface mesh will be kept, 
-        discarding the rest. This can be useful for removing small, irrelevant pieces from the mesh.
-        Default is ``False``.
-    **tetgen_kwargs
-        Additional keyword arguments to pass to the `tetgen.TetGen.tetrahedralize`.
-
-    Returns
-    -------
-    lapy.TetMesh
-        The generated tetrahedral mesh of the ROI.
-
-    Raises
-    ------
-    ImportError
-        If the required packages `skimage` and `tetgen` are not installed.
-    TypeError
-        If ``nifti_mask`` is not a Nifti1Image object or a path-like string to a valid ``.nii`` or
-        ``.nii.gz``.
-        file.
-    ValueError
-        If ``closings`` is not a non-negative integer.
-    ValueError
-        If the generated surface mesh from marching cubes is not closed.
-    ValueError
-        If the generated surface mesh from marching cubes is not manifold. 
-    """
-    # Handle optional dependencies EAFP style
-    try:
-        from skimage.measure import marching_cubes
-        from tetgen import TetGen
-    except ImportError as e:
-        raise ImportError("The `skimage` and `tetgen` packages are required for this function. "
-                          "Please ensure they are installed in your environment (e.g., pip install "
-                          "neuromodes[vol]).") from e
-
-    # Format / validate arguments
-    if closings != int(closings) or closings < 0:
-        raise ValueError("Parameter `closings` must be a non-negative integer.")
-    
-    # Get binary ROI from NIFTI
-    nifti_mask = _load_nifti(nifti_mask)
-    roi = nifti_mask.get_fdata().astype(bool)
-    if closings:
-        roi = binary_closing(roi, iterations=closings)
-
-    # Marching cubes to extract smoothed surface (replacing mri_mc from FreeSurfer)
-    surf_verts, trias, _, _ = marching_cubes(roi, level=0.5, allow_degenerate=False)
-    surf_verts = apply_affine(nifti_mask.affine, surf_verts)
-    surf = TriaMesh(v=surf_verts, t=trias)
-    
-    # Handle disconnected components in generated surface
-    n_components, labels = surf.connected_components()
-    if n_components > 1:
-        if discard_components:
-            surf.keep_largest_connected_component_()
-            print(f"Components discarded: {n_components-1}.")
-            unique, counts = np.unique(labels, return_counts=True)
-            for comp, count in zip(unique, counts):
-                if comp != np.argmax(np.bincount(labels)):
-                    print(f"    - {count} vertices.")
-        else:
-            warn(f"Generated surface has {n_components} connected components; unable to proceed "
-                 "with tetrahedral meshing. Surface mesh will be returned with labels array to "
-                 "allow visual inspection. Consider using `discard_components` to keep only the "
-                 "largest component, or `closings` to fill small holes and merge disconnected "
-                 "pieces.")
-            return surf, labels
-
-    # Ensure that surface is closed and manifold
-    if not surf.is_closed():
-        raise ValueError("Generated surface mesh is not closed. Consider using `closings` to fill "
-                         "small holes and merge disconnected pieces.")
-    if not surf.is_manifold():
-        raise ValueError("Generated surface mesh is not manifold: contains edges belonging to more "
-                         "than two cells. Consider using `closings` to fill small holes and merge "
-                         "disconnected pieces.")
-        
-    # Append vertices from marching cubes with voxel centers
-    vox_coords = np.column_stack(np.nonzero(roi))
-    vox_coords = apply_affine(nifti_mask.affine, vox_coords)
-
-    # Generate edges to complete tetrahedral mesh
-    tetgen = TetGen(np.vstack([surf.v, vox_coords]), surf.t)
-    tetgen.tetrahedralize(**tetgen_kwargs)
-
-    # Convert to lapy
-    mesh = TetMesh(v=tetgen.node, t=tetgen.elem)
-
-    # Ensure the generated volume mesh is valid
-    check_vol(mesh)
-
-    return mesh
