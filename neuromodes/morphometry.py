@@ -63,11 +63,11 @@ def compute_stat_map(
 
     match statistic:
         case 't':
-            return _ttestw(design, response, contrast, ident).statistic
+            return _ttestw(design, response, contrast, ident, return_pval=False).statistic
         case 'z':
-            return _ztestw(design, response, contrast, ident).statistic
+            return _ztestw(design, response, contrast, ident, return_pval=False)[0]
         case 'f':
-            return _ftestw(design, response, contrast, ident)[0]
+            return _ftestw(design, response, contrast, ident, return_pval=False)[0]
         case _:
             raise ValueError(f"statistic must be 't', 'z', or 'f' (got '{statistic}').")
 

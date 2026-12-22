@@ -6,8 +6,9 @@ from typing import TYPE_CHECKING, Literal
 import numpy as np
 import scipy.stats as sps
 from scipy.sparse import csc_matrix
+from scipy.special import ndtri_exp
 
-from neuromodes.stats import dotw, lstsqw
+from neuromodes.stats import dotw, gramw, lstsqw
 from neuromodes.validation import _check_n_verts, _process_mass_matrix
 
 if TYPE_CHECKING:
@@ -48,31 +49,39 @@ def _glmw(
 
     # handle rank-deficient design matrix by manually computing sum of squared residuals
     if ssr.size == 0:
-        ssr = dotw(response - design.T @ beta, mass)
+        ssr = dotw(response - design @ beta, mass)
     
     # 2. Shared Data Metrics
     df = n_verts - design_rank
-    sigma_sq = ssr / df
+    if df <= 0:
+        raise ValueError("Insufficient degrees of freedom for GLM, as design matrix has full row "
+                         "rank.")
+    sigma_sq = np.maximum(ssr, 0.0) / df
     
     # 3. Contrast Analysis
-    D = contrast @ beta  # Shape: (n_contrasts, n_data)
+    A = gramw(design, mass=mass)                        # Shape: (n_predictors, n_predictors)
+    B = np.linalg.lstsq(A, contrast.T, rcond=None)[0]   # Shape: (n_predictors, n_contrasts)
 
-    A = design.T @ mass @ design
-    G = contrast @ np.linalg.lstsq(A, contrast.T, rcond=None)[0]  # Shape: (n_contrasts, n_contrasts)
-    V = np.linalg.lstsq(G, D, rcond=None)[0]
+    # Reject inestimable contrasts that are not in the design matrix's column space
+    # TODO: consider exposing tols?
+    if not np.allclose(contrast.T, A @ B, atol=1e-8, rtol=1e-5):
+        raise ValueError("Contrast is not estimable from the design matrix.")
 
-    Q = np.maximum(np.sum(D * V, axis=0), 0) / sigma_sq
+    D = contrast @ beta                                 # Shape: (n_contrasts, n_data)
+    V = np.linalg.lstsq(contrast @ B, D, rcond=None)[0] # Shape: (n_contrasts, n_data)
+
+    Q = np.maximum(np.sum(D * V, axis=0), 0.0) / sigma_sq
     
     return Q, D, df  
 
 # TODO P5 consider writing wrapper for ttest_1samp, f_oneway etc.
-# TODO: consider return_pval = True if it can speed up MBM
 def _ttestw(
     design: NDArray, 
     response: NDArray, 
     contrast: NDArray, 
     mass: csc_matrix, 
-    alternative: AlternativeLiteral = 'two-sided'
+    alternative: AlternativeLiteral = 'two-sided',
+    return_pval: bool = True
 ) -> SimpleNamespace:
     """Weighted t-test for one or two samples."""
 
@@ -87,14 +96,19 @@ def _ttestw(
     # Recover directional t-statistic: t = sign(D) * sqrt(Q)
     statistic = np.sign(D.flatten()) * np.sqrt(Q)
 
-    if alternative == 'two-sided':
-        pvalue = 2 * sps.t.sf(np.abs(statistic), df=df)
-    elif alternative == 'greater':
-        pvalue = sps.t.sf(statistic, df=df)
-    elif alternative == 'less':
-        pvalue = sps.t.cdf(statistic, df=df)
+    if return_pval:
+        match alternative:
+            case 'two-sided':
+                pvalue = 2 * sps.t.sf(np.abs(statistic), df=df)
+            case 'greater':
+                pvalue = sps.t.sf(statistic, df=df)
+            case 'less':
+                pvalue = sps.t.cdf(statistic, df=df)
+            case _:
+                raise ValueError(f"Invalid alternative: {alternative}. Expected 'two-sided', "
+                                "'greater', or 'less'.")
     else:
-        raise ValueError(f"Invalid alternative: {alternative}. Expected 'two-sided', 'greater', or 'less'.")
+        pvalue = None
        
     # return a SimpleNamespace for compatibility with sps.ttest_*
     # (sps returns a TTestResult object with statistic, pvalue, and df attributes)
@@ -113,30 +127,24 @@ def _ztestw(
     response: NDArray, 
     contrast: NDArray, 
     mass: csc_matrix, 
-    alternative: AlternativeLiteral = 'two-sided'
+    alternative: AlternativeLiteral = 'two-sided',
+    return_pval: bool = True
 ) -> SimpleNamespace:
     """Weighted z-test derived from ttestw."""
-    res = _ttestw(design, response, contrast, mass, alternative=alternative)
+    res = _ttestw(design, response, contrast, mass, alternative, return_pval)
     
     # Convert t-statistic to Z-score using probability integral transform
     p = sps.t.logsf(np.abs(res.statistic), df=res.df) # log p half
-    # statistic = np.sign(res.statistic) * sps.norm.isf(np.exp(p))
-
-    # TODO confirm that we can restrict to scipy 1.12+
-    from scipy.special import ndtri_exp
     statistic = np.sign(res.statistic) * -ndtri_exp(p)
     
-    return SimpleNamespace(
-        statistic=statistic,
-        pvalue=res.pvalue,
-        df=res.df
-    )
+    return statistic, res.pvalue
 
 def _ftestw(
     design: NDArray, 
     response: NDArray, 
     contrast: NDArray, 
-    mass: csc_matrix
+    mass: csc_matrix,
+    return_pval: bool = True
 ) -> tuple[NDArray, NDArray]:
     """Weighted F-test for one-way ANOVA and ANCOVA."""
     Q, _, df = _glmw(design, response, contrast, mass)
@@ -144,7 +152,7 @@ def _ftestw(
     # Compute omnibus F-statistic: F = Q / rank(C)
     rank_C = np.linalg.matrix_rank(contrast)
     statistic = Q / rank_C
-    pvalue = sps.f.sf(statistic, dfn=rank_C, dfd=df)
+    pvalue = sps.f.sf(statistic, dfn=rank_C, dfd=df) if return_pval else None
     
     # same return as f_oneway
     return statistic, pvalue

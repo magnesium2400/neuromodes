@@ -25,8 +25,6 @@ if TYPE_CHECKING:
     from numpy.typing import NDArray
     from scipy.spatial.distance import _MetricCallback, _MetricKind
 
-AlternativeLiteral = Literal["two-sided", "greater", "less"]
-
 @overload
 def _multiply_nd( # pyright: ignore[reportOverlappingOverload]
     A: csc_matrix, 
