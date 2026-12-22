@@ -7,8 +7,8 @@ import numpy as np
 import scipy.stats as sps
 from scipy.sparse import csc_matrix
 
-from neuromodes.eigen import EigenData
-from neuromodes.stats import lstsqw, ssqw
+from neuromodes.stats import dotw, lstsqw
+from neuromodes.validation import _check_n_verts, _process_mass_matrix
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
@@ -24,19 +24,13 @@ def _glmw(
     mass: csc_matrix, # (n_vertices, n_vertices)
 ) -> tuple[NDArray, NDArray, int]:
     # 0. Input validation
-    ved = EigenData(data=(design, response), mass=mass)
-    design, response = ved.data
-    mass = ved.mass
+    mass = _process_mass_matrix(mass, design.shape[0])
+    n_verts = _check_n_verts(design=design, response=response, mass=mass)
 
     if design.ndim != 2:
         raise ValueError(f"Design matrix must be 2D. Received shape: {design.shape}.")
     if response.ndim != 2:
         raise ValueError(f"Response matrix must be 2D. Received shape: {response.shape}.")
-    if design.shape[0] != response.shape[0]:
-        raise ValueError(
-            f"Number of rows in design and response matrices must match. "
-            f"Received design shape: {design.shape}, response shape: {response.shape}."
-        )
     
     contrast = np.asarray(contrast)
     if contrast.ndim == 0:
@@ -50,21 +44,21 @@ def _glmw(
         )
 
     # 1. Fit GLM. TODO Should probably return beta 
-    beta, ssr, design_rank, _ = lstsqw(design, response, mass) # Shape: (n_predictors, n_data)
+    beta, ssr, design_rank, _ = lstsqw(design, response, mass) # beta shape: (n_predictors, n_data)
 
     # handle rank-deficient design matrix by manually computing sum of squared residuals
     if ssr.size == 0:
-        ssr = ssqw(response - design.T @ beta, mass)
+        ssr = dotw(response - design.T @ beta, mass)
     
     # 2. Shared Data Metrics
-    df = design.shape[0] - design_rank
+    df = n_verts - design_rank
     sigma_sq = ssr / df
     
     # 3. Contrast Analysis
-    D = contrast.T @ beta  # Shape: (n_contrasts, n_data)
+    D = contrast @ beta  # Shape: (n_contrasts, n_data)
 
     A = design.T @ mass @ design
-    G = contrast.T @ np.linalg.lstsq(A, contrast.T, rcond=None)[0]  # Shape: (n_contrasts, n_contrasts)
+    G = contrast @ np.linalg.lstsq(A, contrast.T, rcond=None)[0]  # Shape: (n_contrasts, n_contrasts)
     V = np.linalg.lstsq(G, D, rcond=None)[0]
 
     Q = np.maximum(np.sum(D * V, axis=0), 0) / sigma_sq

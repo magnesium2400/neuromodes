@@ -1,4 +1,8 @@
 from neuromodes.stats._base import (
+    _dot_nd,
+    _mult_by_cholesky,
+    _multiply_nd,
+    _pad_dims_right,
     cdistw,
     covw,
     demeanw,
@@ -11,7 +15,6 @@ from neuromodes.stats._base import (
     pdistw,
     sigmoid_rescale,
     solvew,
-    ssqw,
     stdw,
     varw,
     vecnormw,
@@ -19,6 +22,10 @@ from neuromodes.stats._base import (
 )
 
 __all__ = [
+    "_dot_nd",
+    "_mult_by_cholesky",
+    "_multiply_nd",
+    "_pad_dims_right",
     "cdistw",
     "covw",
     "demeanw",
@@ -31,7 +38,6 @@ __all__ = [
     "pdistw",
     "sigmoid_rescale",
     "solvew",
-    "ssqw",
     "stdw",
     "varw",
     "vecnormw",

@@ -233,11 +233,9 @@ class TestPermutations:
 class TestTStatMapsKnown: 
     @pytest.fixture(scope="class")
     def solver(self): 
-        density = '4k'
+        res = '4k'
         n_modes = 25
-        surf, medmask = fetch_example_surf(density=density)
-        solver = EigenSolver(surf, mask=medmask).solve(n_modes)
-        return solver
+        return EigenSolver(*fetch_example_surf(res=res)).solve(n_modes)
 
     @pytest.mark.parametrize("n_modes", [10, 25])       # n_subjects * 2 > n_modes        
     @pytest.mark.parametrize("n_subjects", [20, 50])    # just to synthesise data for this test
