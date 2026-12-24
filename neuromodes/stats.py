@@ -283,9 +283,10 @@ def dotw(
     mass: csc_matrix | NDArray[np.floating] | None,
     keepdims: bool = False
 ) -> NDArray[np.floating]:
-    """
-    Mass-weighted inner products between corresponding brain maps (not pairwise), equivalent to
-    ``sum(data_a * (mass @ data_b), axis=0)``.
+    """Calculate the elementwise weighted dot product between spatial maps across axis 0.
+
+    Equivalent to ``np.sum(data_a * (mass @ data_b), axis=0)``. Trailing dimensions
+    beyond axis 0 are broadcasted automatically.
 
     Parameters
     ----------
@@ -941,4 +942,3 @@ class _CholeskyFactor:
         y = spsolve_triangular(lhs, data[self._inv_perm], lower=not transpose)
 
         return y[self._perm]
-    

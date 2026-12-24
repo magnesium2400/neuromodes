@@ -31,7 +31,6 @@ if TYPE_CHECKING:
     from nibabel.gifti.gifti import GiftiImage
     from numpy.random import Generator
     from numpy.typing import NDArray
-    from scipy.sparse import spmatrix
 
     from neuromodes.validation import ModeCountInput, ModeIdInput
 
