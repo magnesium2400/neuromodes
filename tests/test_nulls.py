@@ -4,7 +4,7 @@ import pytest
 from neuromodes.eigen import EigenSolver
 from neuromodes.io import fetch_example_surf
 from neuromodes.nulls import eigenstrap
-from neuromodes.stats import meanw, pdistw, stdw
+from neuromodes.stats import meanw, pdistw
 
 # Params and setup
 n_nulls = 100

@@ -293,14 +293,6 @@ def eigenstrap(
     _check_string_input(resample, _ResampleMethod, 'resample', allow_none=True)
     _check_string_input(rotation_method, _RotationMethod, 'rotation_method', allow_none=False)
     
-    # residual and resample
-    if residual not in (None, 'add', 'permute'):
-        raise ValueError(f"Invalid residual method '{residual}'; must be 'add', 'permute', or "
-                         "None.")
-    if resample not in (None, 'exact', 'affine', 'range'):
-        raise ValueError(f"Invalid resampling method '{resample}'; must be 'exact', 'affine', "
-                         "'range', or None.")
-    
     # seed : Need to ultimately generate n_nulls * 3 Generators to use for each step of the process
     # (randomize, residual, rotate). (i) If `seed` is an array of shape (n_nulls,), we use each seed
     # to generate 3 new seeds; (ii) if `seed` is an int or None, we first generate an array of shape

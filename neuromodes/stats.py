@@ -719,7 +719,7 @@ def lstsqw(
 
 def parcellate(
     data: NDArray[np.floating],
-    parcellation: NDArray[np.integer],
+    parcellation: csc_matrix | NDArray[np.integer],
     mass: csc_matrix | NDArray[np.floating] | None,
     method: _ParcellationMethod = 'mean'
 ) -> NDArray[np.floating]:

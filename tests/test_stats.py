@@ -27,8 +27,9 @@ from neuromodes.stats import (
 )
 from neuromodes.validation import _process_parcellation_matrix
 
-class TestGramwShapesAndTypes:
-    
+
+class TestGramwShapesAndTypes: 
+
     def _manual_mutiply(self, x, y, mass):
         out_2d = x.reshape(x.shape[0], -1).T @ mass @ y.reshape(y.shape[0], -1)
         return out_2d.reshape(x.shape[1:] + y.shape[1:])

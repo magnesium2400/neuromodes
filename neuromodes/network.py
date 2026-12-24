@@ -44,11 +44,18 @@ def compute_gem(
         The eigenvalues array of shape ``(n_modes,)``.
     r : float, optional
         Spatial scale parameter for the Green's function, in millimeters. Default is ``9.53``.
-    k : int, optional
-        Number of eigenmodes to use. Default is ``108``.
-    checks : bool, optional
-        Whether to validate types and shapes of ``emodes`` and ``evals`` before computation. Default
-        is ``True``.
+    mass : spmatrix | NDArray[np.floating] | None, optional
+        The mass matrix of shape ``(n_verts, n_verts)``. If ``weighted_pinv`` is ``False``, this
+        parameter is ignored. If ``None``, the identity matrix is used, corresponding to an
+        assumption that the eigenmodes are orthonormal in Euclidean space (equivalent to a uniform
+        mesh). Default is ``None``.
+    mode_counts : list[int] | int | None, optional
+        Number of eigenmodes to use. Default is ``None``. To use the optimal results as derived in 
+        [1]_, set ``mode_counts=108``.
+    weighted_pinv : bool, optional
+        Whether to incorporate mass-weighting when computing the pseudoinverse of eigenmodes (see
+        Notes). This accounts for mesh irregularities but differs from the original implementation
+        [1]_. Default is ``True``.
 
     Returns
     -------
@@ -60,7 +67,7 @@ def compute_gem(
     ValueError
         If ``r`` is not a positive number.
     ValueError
-        If ``k`` is not a positive integer in the range [1, ``n_modes``].
+        If ``mode_counts`` is not a positive integer in the range [1, ``n_modes``].
 
     Notes
     -----

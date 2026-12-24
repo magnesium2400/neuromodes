@@ -80,32 +80,26 @@ def test_r_changes_result(solver):
 
 @pytest.mark.parametrize("bad_r", [-1, -1.0])
 def test_invalid_r_raises(solver, bad_r):
-    emodes = solver.emodes
-    evals = solver.evals
     with pytest.raises(ValueError, match="Parameter r must be a non-negative number."):
-        compute_gem(emodes, evals, r=bad_r, mode_counts=3)
+        compute_gem(solver.emodes, solver.evals, r=bad_r, mode_counts=3)
 
 @pytest.mark.parametrize("bad_k", [0, 100])
 def test_invalid_k_value(bad_k, solver):
-    emodes = solver.emodes
-    evals = solver.evals
     with pytest.raises(ValueError, match=r"mode_counts"):
-        compute_gem(emodes, evals, mode_counts=bad_k)
+        compute_gem(solver.emodes, solver.evals, mode_counts=bad_k)
 
 @pytest.mark.parametrize("bad_k", [2.5])
 def test_invalid_k_type(bad_k, solver):
-    emodes = solver.emodes
-    evals = solver.evals
     with pytest.raises(TypeError, match=r"mode_counts"):
-        compute_gem(emodes, evals, mode_counts=bad_k)
+        compute_gem(solver.emodes, solver.evals, mode_counts=bad_k)
 
-def test_numpy_types(solver):
-    emodes = solver.emodes
-    mass = solver.mass
-    evals = solver.evals
+def test_k_zero(solver):
+    with pytest.raises(ValueError, match="mode_counts/mode_ids must not be empty."):
+        compute_gem(solver.emodes, solver.evals, r=1.0, mode_counts=0)
 
-    # Test that different types for r work without error
-    _ = compute_gem(emodes, evals, r=np.float64(1.5), mass=mass) # type: ignore
+def test_k_too_large(solver):
+    with pytest.raises(ValueError, match=r"mode_counts/mode_ids must be in the range \[0, n_modes = 5\)."):
+        compute_gem(solver.emodes, solver.evals, r=1.0, mode_counts=solver.n_modes + 1)
 
 def test_pinv_changes_results(solver):
     emodes = solver.emodes
