@@ -190,7 +190,8 @@ class EigenSolver(Solver):
     def hetero(self, vec: NDArray[np.floating] | None) -> None:
         if vec is not None:
             vec = np.asarray_chkfinite(vec)
-            if vec.shape != (self.n_verts,):
+            _check_n_verts(self.n_verts, hetero=vec)
+            if vec.ndim != 1:
                 raise ValueError(f"hetero must have shape (n_verts,) = ({self.n_verts},).")
             if np.any(vec < 0):
                 warn("hetero contains negative values, which may result in negative "
@@ -218,15 +219,6 @@ class EigenSolver(Solver):
         entries equal to vertex areas). Mass is consistent by default, but can be lumped by setting
         :attr:`lump` to ``True``.
         """
-        if self._mass is None:
-            # Compute mass (consistent or lumped) for surface or volume mesh
-            if isinstance(self.geometry, TetMesh):
-                self._mass = self._fem_tetra(self.geometry, self._lump)[1]
-            elif isinstance(self.geometry, TriaMesh):
-                self._mass = self.fem_tria_mass(self.geometry, self._lump)
-            else: 
-                raise ValueError("geometry must be a surface or volume mesh.")
-        assert self._mass is not None, "Mass matrix could not be computed."
         return self._mass
 
     # Mass and stiffness need setters for LaPy's initialisation
@@ -243,9 +235,6 @@ class EigenSolver(Solver):
         The sparse stiffness matrix of the mesh. Can be modified via an isotropic diffusion tensor
         by providing a map for :attr:`hetero`.
         """
-        if self._stiffness is None:
-            self._compute_lbo()
-        assert self._stiffness is not None, "Stiffness matrix could not be computed."
         return self._stiffness
 
     @stiffness.setter
