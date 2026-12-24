@@ -17,25 +17,28 @@ from scipy.interpolate import PchipInterpolator
 from scipy.sparse.linalg import eigsh, splu
 
 from neuromodes.basis import decompose, reconstruct
-from neuromodes.stats import _CholeskyFactor
-from neuromodes.validation import _check_n_verts, _check_string_input, _process_mass_matrix
+from neuromodes.stats import _CholeskyFactor, _multiply_nd
+from neuromodes.validation import _check_n_modes, _check_n_verts, _check_string_input, _process_mass_matrix, _process_mode_ids
 
 if TYPE_CHECKING:
+    from typing import Sequence 
+
     from scipy.sparse import csc_matrix
 
 _SimMethod = Literal["fourier", "ode", "fem"]
 _BalloonMethod = Literal["fourier", "ode"]
 
-# TODO P3: add mode_counts
 def sim_nft_waves(
     ext_input: NDArray[np.floating],
     dt: float,
     r: float = 17.4,
+    gamma: float = 116.0,
     emodes: NDArray[np.floating] | None = None,
     evals: NDArray[np.floating] | None = None,
+    mode_counts: int | None = None,
+    mode_ids: Sequence[int] | None = None,
     mass: csc_matrix | None = None, # must explicitly be provided for FEM
     stiffness: csc_matrix | None = None, # only used for FEM
-    gamma: float = 116.0,
     method: _SimMethod = "fourier",
     speed_limits: tuple[float, float] | None = (0, 150),
     hetero: NDArray[np.floating] | None = None,
@@ -199,9 +202,17 @@ def sim_nft_waves(
     if method == 'fem': 
         if mass is None or stiffness is None:
             raise ValueError(f"Mass and stiffness matrices must be provided for {method} method.")
+        if mode_counts is not None or mode_ids is not None:
+            warn(f"mode_counts and mode_ids are ignored for {method} method.", UserWarning)
+        mids = None # pyright
     else: 
         if emodes is None or evals is None:
             raise ValueError(f"emodes and evals must be provided for {method} method.")
+        n_modes = _check_n_modes(emodes=emodes, evals=evals)
+        mids, squeeze_output = _process_mode_ids(mode_counts, mode_ids, n_modes)
+        if not squeeze_output: # technically not needed based on input type hinting
+            raise NotImplementedError("Wave modelling does not support parallelisation across multiple mode_counts or mode_ids.")
+        mids = mids[0]
     n_verts = _check_n_verts(emodes=emodes, mass=mass, stiffness=stiffness, hetero=hetero, ext_input=ext_input)
     mass = _process_mass_matrix(mass, n_verts)
 
@@ -226,8 +237,8 @@ def sim_nft_waves(
         assert mass is not None and stiffness is not None # pyright
         max_eval = eigsh(stiffness, M=mass, k=1, which='LM', return_eigenvectors=False)[0]
     else:
-        assert evals is not None # pyright
-        max_eval = evals[-1]
+        assert evals is not None and mids is not None # pyright
+        max_eval = evals[mids[-1]]
 
     # Check if highest-frequency mode is above Nyquist limit
     max_freq = calc_nft_mode_freqs(max_eval, r, gamma)
@@ -240,19 +251,18 @@ def sim_nft_waves(
     ## Main
     if method == 'fem':
         assert mass is not None and stiffness is not None # pyright
-        input_w = mass @ ext_input
-        return _model_wave_fem(input_w, mass, stiffness, dt, r, gamma, fft_pad_tol, n_jobs, verbose)
+        return _model_wave_fem(ext_input, mass, stiffness, dt, r, gamma, fft_pad_tol, n_jobs, verbose)
     
     else:
-        assert emodes is not None and evals is not None # pyright
-        input_coeffs = decompose(ext_input, emodes, mass=mass)
+        assert emodes is not None and evals is not None and mids is not None # pyright
+        input_coeffs = decompose(ext_input, emodes, mass=mass, mode_ids=mids)
         if method == 'fourier':
-            activity_coeffs = _model_wave_fourier(input_coeffs, dt, r, gamma, evals, fft_pad_tol, n_jobs)
+            activity_coeffs = _model_wave_fourier(input_coeffs, dt, r, gamma, evals[mids], fft_pad_tol, n_jobs)
         elif method == 'ode':
-            activity_coeffs = _model_wave_ode(input_coeffs, dt, r, gamma, evals)
+            activity_coeffs = _model_wave_ode(input_coeffs, dt, r, gamma, evals[mids])
         else: 
             assert_never()
-        return reconstruct(activity_coeffs, emodes)
+        return reconstruct(activity_coeffs, emodes, mode_ids=mids)
 
 
 @overload
@@ -594,18 +604,22 @@ def balloon_model(
     # Transform timeseries from modal coefficients back to vertex space
     return reconstruct(bold_coeffs, emodes)
 
+# TODO P2 make public
+# TODO P4 add integrate option here/sim_nft_waves/every other function
+# so that we can multiply by mass matrix here (u = Lf instead of Mu=Lf) instead of in sim_nft_waves
+# TODO P5. review use of generators - not so reproducible as the state may change internally i.e.
+# a = np.random.default_rng(seed); b = _gen_noise(..., seed=a); c = _gen_noise(..., seed=a) may not 
+# produce the same output as b and c, since the state of a has changed after b
 def _gen_noise(
     n_samples: int,
     nt: int,
     mass: csc_matrix | None = None,
-    seed: int | np.random.Generator | None = None
+    seed: int | None = None 
 ) -> NDArray[np.floating]:
     """
     Generate reproducible white noise of shape ``(n_samples, nt)`` for a given ``seed``, derived
     from a standard normal distribution. The output is reproducible across ``nt`` (i.e.,
-    ``_gen_noise(n_samples, nt, seed) == _gen_noise(n_samples, nt+k, seed)[:, :nt]``). If ``mass``
-    is provided, the noise is pre-weighted by the mass matrix for use in the wave PDE of the
-    FEM solver (see Notes).
+    ``_gen_noise(n_samples, nt, seed) == _gen_noise(n_samples, nt+k, seed)[:, :nt]``).
 
     Parameters
     ----------
@@ -649,23 +663,13 @@ def _gen_noise(
              = E[∑ᵢⁿ(uᵢ²)]
              = nE[uᵢ²]
              = n
-    
-    However, since the wave PDE of the NFT wave model's FEM solver needs mass-weighting, we can
-    pre-factor this into our noise generation:
-    
-    Mw = MF⁻ᵀu
-       = FFᵀF⁻ᵀu
-       = Fu
-    This lets us use a simple sparse multiplication instead of obtaining w = F⁻ᵀu via the slower and
-    less numerically stable ``scipy.sparse.linalg.spsolve_triangular(F.T, u)``. Note that for lumped
-    (i.e., diagonal) mass, F = Fᵀ = √M (element-wise).
     """
     # Draw samples from N(0, 1) in column-major order to ensure reproducibility across nt, then
     # transpose to desired shape (n_samples, nt)
+    noise = np.random.default_rng(seed).standard_normal((nt, n_samples)).T
     mass = _process_mass_matrix(mass, n_samples)
     F = _CholeskyFactor(mass) 
-    noise = np.random.default_rng(seed).standard_normal((nt, n_samples)).T
-    return F.multiply(noise, transpose=False)
+    return F.solve(noise, transpose=True)
 
 def _model_wave_fourier(
     input_coeffs: NDArray[np.floating],
@@ -819,7 +823,7 @@ def _model_wave_ode(
     return sol.y[:n_modes, :]
 
 def _model_wave_fem(
-    input_w: NDArray[np.floating],
+    ext_input: NDArray[np.floating],
     mass: csc_matrix,
     stiffness: csc_matrix,
     dt: float,
@@ -837,8 +841,8 @@ def _model_wave_fem(
 
     Parameters
     ----------
-    input_w : np.ndarray
-        Array of mass-weighted external input at each vertex over time, with shape ``(n_verts,
+    ext_input : np.ndarray
+        Array of mass-UNweighted external input at each vertex over time, with shape ``(n_verts,
         nt)``.
     mass : scipy.sparse.csc_matrix
         The mass matrix of shape ``(n_verts, n_verts)``.
@@ -876,7 +880,7 @@ def _model_wave_fem(
     elif n_jobs < -1:
         raise ValueError("n_jobs must be a positive integer or -1")
     
-    nt = input_w.shape[1]
+    nt = ext_input.shape[1]
 
     # Pad input with zeros to mitigate wrap-around artifacts
     if fft_pad_tol == 'nt':
@@ -884,6 +888,7 @@ def _model_wave_fem(
     else:
         t_pad = -np.log(fft_pad_tol) / gamma
         n_pad = int(np.ceil(t_pad / dt))
+    input_w = _multiply_nd(mass, ext_input)
     input_padded = np.pad(input_w, ((0, 0), (n_pad, 0)), constant_values=0)
 
     # Get frequencies
@@ -906,6 +911,7 @@ def _model_wave_fem(
     # Define helper function for parallelization
     def _solve_fem_freq(operator, input):
         # cannot use Cholesky decomposition as operator can be indefinite
+        # TODO P4 see if the permutation can be precomputed and saved
         return splu(
             operator,
             # optimise for symmetry

@@ -31,7 +31,7 @@ def solver():
 
 @pytest.fixture(scope="module")
 def ext_input(solver):
-    return np.random.default_rng(None).standard_normal(size=(solver.n_verts, 10))
+    return _gen_noise(solver.n_verts, 10, mass=solver.mass, seed=0)
 
 def test_unusual_wave_speed(solver, ext_input):
     with pytest.warns(UserWarning, match=r'range of 0-150 m/s \(calculated 47.1-162.6 m/s\).'):
@@ -141,36 +141,31 @@ def test_gen_noise_gram(solver):
     nt = 500
     triu = np.triu_indices(nt, k=1)
 
-    # Modal white noise
+    # Identity mass (modal noise)
     noise = solver.emodes @ _gen_noise(solver.n_modes, nt, mass=csc_matrix(np.eye(solver.n_modes)), seed=seed) 
     gram = gramw(noise, mass=solver.mass)  # shape (nt, nt)
-
     offdiag_mean = gram[triu].mean()  # expected to be 0
     diag_mean = np.diag(gram).mean()  # expected to be n_samples = n_modes
     assert np.abs(offdiag_mean) < 0.05     
     assert np.abs(diag_mean - solver.n_modes) < 1
 
-    # Lumped mass-normalised white noise
+    # Lumped mass
     solver_lump = EigenSolver(solver.geometry)
     solver_lump.lump = True
-    # remove mass-weighting by taking inverse mass as reciprocal of diagonal
-    mass_inv = 1/solver_lump.mass.diagonal()[:, None]
-    noise = mass_inv * _gen_noise(solver.n_verts, nt, mass=solver_lump.mass, seed=seed)  
+    noise = _gen_noise(solver.n_verts, nt, mass=solver_lump.mass, seed=seed)  
     gram = gramw(noise, mass=solver_lump.mass)  # shape (nt, nt)
-
     offdiag_mean = gram[triu].mean()  # expected to be 0
     diag_mean = np.diag(gram).mean()  # expected to be n_samples = n_verts
     assert np.abs(offdiag_mean) < 0.35
     assert np.abs(diag_mean - solver.n_verts) < 2
 
+    # Regular implementation
     noise = _gen_noise(solver.n_verts, nt, mass=solver.mass, seed=seed)
-    # remove mass-weighting by solving mass * x = noise
-    noise = splu(solver.mass).solve(noise)
-    cov_mat = gramw(noise, mass=solver.mass)  # shape (nt, nt)
-    cov_mean = cov_mat[triu].mean()  # expected to be 0  
-    var_mean = np.diag(cov_mat).mean()  # expected to be n_samples = n_verts
-    assert np.abs(cov_mean) < 0.35
-    assert np.abs(var_mean - solver.n_verts) < 2
+    gram = gramw(noise, mass=solver.mass)  # shape (nt, nt)
+    offdiag_mean = gram[triu].mean()  # expected to be 0  
+    diag_mean = np.diag(gram).mean()  # expected to be n_samples = n_verts
+    assert np.abs(offdiag_mean) < 0.35
+    assert np.abs(diag_mean - solver.n_verts) < 2
 
 def test_sim_nft_waves_reproducibility_fourier(solver):
     # TODO check that this is reproducible across different seeds
